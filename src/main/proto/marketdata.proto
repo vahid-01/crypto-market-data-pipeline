@@ -1,0 +1,86 @@
+syntax = "proto3";
+
+package marketdata.v1;
+
+option java_package = "io.github.vahid01.mdp.proto";
+option java_multiple_files = true;
+
+// Prices and sizes are fixed-point integers with 8 decimal places
+// (value = integer / 100_000_000), so no floating-point error is ever
+// introduced between the exchange's decimal string and a consumer.
+
+message Instrument {
+  string exchange = 1;   // "binance", "bybit"
+  string symbol = 2;     // as the exchange spells it, e.g. "BTCUSDT"
+}
+
+message Level {
+  sfixed64 price = 1;
+  sfixed64 size = 2;     // 0 removes the level
+}
+
+message Trade {
+  Instrument instrument = 1;
+  string trade_id = 2;
+  sfixed64 price = 3;
+  sfixed64 size = 4;
+  bool buyer_is_maker = 5;
+  int64 exchange_ts_ms = 6;
+  int64 recv_ts_us = 7;  // wall clock when the ingestor received it
+}
+
+// An incremental order-book change. Within one instrument's stream these are
+// contiguous: first_id == previous last_id + 1. The ingestor guarantees that;
+// a consumer that still sees a gap waits for the next BookSnapshot.
+message DepthUpdate {
+  Instrument instrument = 1;
+  int64 first_id = 2;
+  int64 last_id = 3;
+  repeated Level bids = 4;
+  repeated Level asks = 5;
+  int64 exchange_ts_ms = 6;
+  int64 recv_ts_us = 7;
+}
+
+// A full book. Published on every (re)synchronisation and periodically, so a
+// consumer can start from the middle of the stream. Bids are best-first
+// (descending), asks best-first (ascending).
+message BookSnapshot {
+  Instrument instrument = 1;
+  int64 last_id = 2;
+  repeated Level bids = 3;
+  repeated Level asks = 4;
+  int64 recv_ts_us = 5;
+}
+
+message MarketEvent {
+  oneof body {
+    Trade trade = 1;
+    DepthUpdate depth = 2;
+    BookSnapshot snapshot = 3;
+  }
+}
+
+message TopOfBook {
+  Instrument instrument = 1;
+  sfixed64 bid_price = 2;
+  sfixed64 bid_size = 3;
+  sfixed64 ask_price = 4;
+  sfixed64 ask_size = 5;
+  int64 last_id = 6;
+}
+
+message InstrumentRequest {
+  Instrument instrument = 1;
+}
+
+message BookRequest {
+  Instrument instrument = 1;
+  int32 depth = 2;       // levels per side; 0 means 20
+}
+
+service MarketData {
+  rpc GetBook(BookRequest) returns (BookSnapshot);
+  rpc StreamTopOfBook(InstrumentRequest) returns (stream TopOfBook);
+  rpc StreamTrades(InstrumentRequest) returns (stream Trade);
+}
