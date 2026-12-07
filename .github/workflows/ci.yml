@@ -21,11 +21,21 @@ jobs:
         if: failure()
         run: |
           python3 - <<'PY'
-          import glob, re
+          import glob, html, re
+          def esc(t):
+              return t.replace("%", "%25").replace("", "").replace("
+", "%0A")
           for path in glob.glob("build/test-results/test/*.xml"):
               text = open(path, encoding="utf-8").read()
-              for case, body in re.findall(r'<testcase name="([^"]*)"[^>]*>\s*<(?:failure|error) message="([^"]*)"', text):
-                  print(f"::error title={case[:80]}::{body[:900]}")
+              for case, body in re.findall(r'<testcase name="([^"]*)"[^>]*>\s*<(?:failure|error)[^>]*>(.*?)</(?:failure|error)>', text, re.S):
+                  body = html.unescape(body)
+                  causes = [line.strip()[:400] for line in body.splitlines() if line.startswith("Caused by:")]
+                  print(f"::error title={case[:80]}::{esc(body[:600])}")
+                  for cause in causes:
+                      print(f"::error title=cause::{esc(cause)}")
+                  out = re.search(r"<system-out><!\[CDATA\[(.*?)\]\]></system-out>", text, re.S)
+                  if out:
+                      print(f"::error title=test output (tail)::{esc(out.group(1)[-3000:])}")
           PY
       - name: Fail if the Kafka integration test was skipped
         run: |
