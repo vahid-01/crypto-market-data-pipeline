@@ -78,6 +78,8 @@ class KafkaEventSink(
 class KafkaEventSource(
     private val bootstrapServers: String,
     private val topic: String = DEFAULT_TOPIC,
+    /** Called once the start position is fixed: everything published after this will be read. */
+    private val onReady: () -> Unit = {},
 ) : EventSource {
 
     override fun events(): Flow<MarketEvent> = flow {
@@ -98,6 +100,10 @@ class KafkaEventSource(
             }
             it.assign(partitions)
             it.seekToEnd(partitions)
+            // seekToEnd is lazy; asking for the position resolves it now, so "the end"
+            // means the end at this moment rather than at the first poll.
+            for (partition in partitions) it.position(partition)
+            onReady()
             while (currentCoroutineContext().isActive) {
                 for (record in it.poll(Duration.ofMillis(200))) {
                     emit(MarketEvent.parseFrom(record.value()))

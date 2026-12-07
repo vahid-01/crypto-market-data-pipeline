@@ -6,9 +6,10 @@ import io.github.vahid01.mdp.bus.instrumentOf
 import io.github.vahid01.mdp.proto.MarketEvent
 import io.github.vahid01.mdp.replay.Recording
 import io.github.vahid01.mdp.service.BookBuilder
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -18,6 +19,7 @@ import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.kafka.KafkaContainer
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -42,27 +44,33 @@ class KafkaBusIT {
             it.createTopics(listOf(NewTopic(topic, 3, 1.toShort()))).all().get()
         }
 
-        val builder = BookBuilder()
-        val source = KafkaEventSource(kafka.bootstrapServers, topic)
-        var seen = 0
         val recording = Recording.load(Path.of("samples/binance-btcusdt.rec.gz"))
         val expectedEvents = ArrayList<MarketEvent>()
         Recording.replayBinance(recording) { expectedEvents.add(it) }
 
+        val builder = BookBuilder()
+        val ready = CompletableDeferred<Unit>()
+        val seen = AtomicInteger()
+        val source = KafkaEventSource(kafka.bootstrapServers, topic, onReady = { ready.complete(Unit) })
         val consumer = launch(Dispatchers.Default) {
-            source.events().takeWhile { seen < expectedEvents.size }.collect {
+            source.events().collect {
                 builder.onEvent(it)
-                seen++
+                seen.incrementAndGet()
             }
         }
-        delay(3000) // let the consumer reach the end of the (empty) topic before publishing
+        withTimeout(60_000) { ready.await() }
 
         val session = KafkaEventSink(kafka.bootstrapServers, topic).use { sink ->
             Recording.replayBinance(recording, sink)
         }
 
-        withTimeout(60_000) { while (seen < expectedEvents.size) delay(50) }
-        consumer.cancel()
+        try {
+            withTimeout(60_000) { while (seen.get() < expectedEvents.size) delay(50) }
+        } catch (e: TimeoutCancellationException) {
+            throw AssertionError("consumer received ${seen.get()} of ${expectedEvents.size} events", e)
+        } finally {
+            consumer.cancel()
+        }
 
         val btc = instrumentOf("binance", "BTCUSDT")
         val expected = session.synchronizers.getValue("BTCUSDT").book.toSnapshot(5000)

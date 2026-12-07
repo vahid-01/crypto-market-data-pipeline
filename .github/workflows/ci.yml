@@ -17,6 +17,16 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       # The runner has Docker, so the Kafka integration test runs here too.
       - run: ./gradlew test --console=plain
+      - name: Report test failures
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import glob, re
+          for path in glob.glob("build/test-results/test/*.xml"):
+              text = open(path, encoding="utf-8").read()
+              for case, body in re.findall(r'<testcase name="([^"]*)"[^>]*>\s*<(?:failure|error) message="([^"]*)"', text):
+                  print(f"::error title={case[:80]}::{body[:900]}")
+          PY
       - name: Fail if the Kafka integration test was skipped
         run: |
           head -c 400 build/test-results/test/TEST-io.github.vahid01.mdp.KafkaBusIT.xml
