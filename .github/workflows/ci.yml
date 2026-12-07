@@ -19,5 +19,5 @@ jobs:
       - run: ./gradlew test --console=plain
       - name: Fail if the Kafka integration test was skipped
         run: |
-          grep -q 'tests="1" skipped="0" failures="0" errors="0"' \
-            build/test-results/test/TEST-io.github.vahid01.mdp.KafkaBusIT.xml
+          head -c 400 build/test-results/test/TEST-io.github.vahid01.mdp.KafkaBusIT.xml
+          grep -q 'tests="1" skipped="0" failures="0" errors="0"'             build/test-results/test/TEST-io.github.vahid01.mdp.KafkaBusIT.xml
